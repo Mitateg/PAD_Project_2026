@@ -42,7 +42,7 @@ public sealed class TestReceiver : IAsyncDisposable
 
         // Primul raspuns trebuie sa fie confirmarea inregistrarii, cu numele atribuit.
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        if (!await call.ResponseStream.MoveNext(cts.Token)
+        if (await call.ResponseStream.MoveNext(cts.Token)
             || call.ResponseStream.Current.EventCase != ServerEvent.EventOneofCase.Registered)
         {
             throw new InvalidOperationException("Broker-ul nu a confirmat inregistrarea receiver-ului.");

@@ -21,6 +21,7 @@ tuturor componentelor, nu doar intelegerea lui.
 | [002](decisions/adr-002-grpc-si-protobuf.md) | gRPC peste HTTP/2, contract protobuf | acceptat |
 | [003](decisions/adr-003-load-balancing.md) | Failover pe client, cu lista ordonata de brokere | acceptat |
 | [004](decisions/adr-004-proxy-si-caching.md) | Proxy scris de mana, cu cache pe raspunsurile `GET` | acceptat |
+| [006](decisions/adr-006-elasticache.md) | Redis gestionat (ElastiCache) in loc de container Redis | acceptat |
 
 Un ADR inlocuit **se pastreaza asa cum a fost scris**. El explica de ce am ales atunci ce am ales,
 iar asta ramane adevarat chiar daca azi facem altfel. Daca l-am rescrie, am pierde exact informatia

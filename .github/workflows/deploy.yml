@@ -1,0 +1,178 @@
+# CD: aduce o versiune a imaginilor pe instanțele EC2 și verifică din afară că sistemul răspunde.
+#
+# Două feluri de pornire:
+#  - automat, din images.yml, după ce testele și imaginile au trecut (tag = sha-<commit>);
+#  - manual, din tab-ul Actions -> Deploy -> Run workflow, cu un tag ales. Așa se face și
+#    rollback-ul: se pune tag-ul versiunii bune de dinainte.
+#
+# Ce instanțe atinge: pad-app (brokere + warehouse-uri) și pad-edge (proxy).
+# pad-data (Cassandra, Redis) NU: acolo nu rulează nimic construit de noi, iar un restart de
+# Cassandra la fiecare merge ar însemna un minut de 503 fără niciun motiv.
+#
+# Secrete necesare (Settings -> Secrets and variables -> Actions -> Secrets), puse de A:
+#   DEPLOY_SSH_KEY      cheia privată dedicată CI-ului (NU cheia personală a cuiva)
+#   DEPLOY_KNOWN_HOSTS  amprentele host-urilor, ca să nu acceptăm orbește orice server
+#   DEPLOY_USER         utilizatorul de pe instanțe (ex. ubuntu), membru în grupul docker
+#   EDGE_HOST           IP-ul public al pad-edge
+#   APP_HOST            IP-ul PRIVAT al pad-app (se ajunge la el prin pad-edge, ProxyJump)
+# Detaliile și comenzile exacte: docs/lab4/cicd.md.
+
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: Tag-ul imaginilor (ex. sha-<commit>)
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag-ul imaginilor: sha-<commit complet> (vezi Packages) sau latest"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  TAG: ${{ inputs.tag }}
+
+jobs:
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Două deploy-uri simultane pe aceleași instanțe s-ar călca pe picioare. Al doilea așteaptă.
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # Tag-ul ajunge în comenzi de shell pe server. Îl citim din env (nu prin ${{ }} în script),
+      # iar aici acceptăm doar caracterele permise de Docker într-un tag.
+      - name: Validate inputs
+        run: |
+          if [[ ! "$TAG" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]; then
+            echo "::error::Tag invalid: '$TAG'"
+            exit 1
+          fi
+          for name in DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS DEPLOY_USER EDGE_HOST APP_HOST; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Lipsește secretul $name (vezi docs/lab4/cicd.md)"
+              exit 1
+            fi
+          done
+          if [[ ! -f docker-compose.cloud.yml ]]; then
+            echo "::error::docker-compose.cloud.yml nu există în repo (partea lui C)."
+            exit 1
+          fi
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          EDGE_HOST: ${{ secrets.EDGE_HOST }}
+          APP_HOST: ${{ secrets.APP_HOST }}
+
+      # Înainte să atingem serverele: există imaginile cu tag-ul ăsta? Prinde un tag greșit
+      # la rularea manuală fără să oprească nimic din ce merge acum.
+      - name: Check images exist
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          for svc in broker warehouse proxy; do
+            docker buildx imagetools inspect "ghcr.io/$owner/pad-$svc:$TAG" > /dev/null \
+              || { echo "::error::Nu există ghcr.io/$owner/pad-$svc:$TAG"; exit 1; }
+          done
+          docker logout ghcr.io
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/pad_deploy
+          chmod 600 ~/.ssh/pad_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host pad-edge
+            HostName $EDGE_HOST
+          Host pad-app
+            HostName $APP_HOST
+            ProxyJump pad-edge
+          Host pad-*
+            User $DEPLOY_USER
+            IdentityFile ~/.ssh/pad_deploy
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            BatchMode yes
+            ConnectTimeout 15
+            ServerAliveInterval 15
+          EOF
+          chmod 600 ~/.ssh/config
+          ssh pad-edge true
+          ssh pad-app true
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          EDGE_HOST: ${{ secrets.EDGE_HOST }}
+          APP_HOST: ${{ secrets.APP_HOST }}
+
+      # Ordinea contează: întâi spatele (warehouse, broker), apoi proxy-ul din față.
+      # Compose-ul din repo se trimite la fiecare deploy, deci și schimbările lui ajung pe server.
+      # Tokenul GITHUB_TOKEN: doar citire pe pachete, expiră la sfârșitul job-ului,
+      # iar remote-deploy.sh face `docker logout` la ieșire.
+      - name: Deploy pad-app (brokers, warehouses)
+        run: bash .github/scripts/deploy-host.sh pad-app app
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Deploy pad-edge (proxy)
+        run: bash .github/scripts/deploy-host.sh pad-edge edge
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Verificarea se face din AFARA AWS, exact cum ar intra un client: IP public, portul 8080.
+      # /employees trece prin proxy -> warehouse -> Cassandra, deci prinde și o legătură ruptă
+      # spre baza de date, nu doar "procesul proxy e pornit".
+      - name: Smoke test from the internet
+        run: |
+          base="http://$EDGE_HOST:8080"
+          for path in /health "/employees?limit=1"; do
+            ok=""
+            for attempt in $(seq 1 12); do
+              if curl -fsS --max-time 5 -H 'Accept: application/json' "$base$path" -o /dev/null; then
+                ok=1; break
+              fi
+              echo "GET $path: încercarea $attempt a eșuat, reîncerc în 5 s"
+              sleep 5
+            done
+            [[ -n "$ok" ]] || { echo "::error::GET $path nu răspunde cu 2xx"; exit 1; }
+            echo "GET $path: OK"
+          done
+        env:
+          EDGE_HOST: ${{ secrets.EDGE_HOST }}
+
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: |
+          {
+            echo "## Deploy"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Tag | \`$TAG\` |"
+            echo "| Commit | \`$GITHUB_SHA\` |"
+            echo "| Rezultat | ${{ job.status }} |"
+            echo ""
+            echo "Rollback: Actions -> Deploy -> Run workflow, cu tag-ul versiunii anterioare."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove SSH key
+        if: always()
+        run: rm -f ~/.ssh/pad_deploy

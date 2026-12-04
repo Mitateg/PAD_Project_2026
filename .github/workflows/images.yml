@@ -1,0 +1,116 @@
+# Imaginile Docker ale celor 5 servicii.
+#
+#  - pe PR către main: doar le construiește (fără push), ca un Dockerfile stricat să pice
+#    ÎNAINTE de merge, nu după;
+#  - la push în main (adică după merge): testele (ci.yml) -> build + push în ghcr.io
+#    -> deploy (deploy.yml), în această ordine. Un pas care pică le oprește pe cele de după,
+#    deci nu ajunge în cloud cod netestat.
+#
+# Etichete: `latest` și `sha-<commit complet>`. Deploy-ul folosește SHA-ul, niciodată `latest`,
+# ca să știm exact ce rulează și să ne putem întoarce la versiunea anterioară.
+
+name: Images
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # PR-urile își anulează rularea veche. Pe main nu anulăm nimic: un deploy întrerupt la
+  # jumătate e mai rău decât unul care așteaptă.
+  group: images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ci:
+    name: CI
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  images:
+    name: Docker image (${{ matrix.service }})
+    needs: ci
+    # Pe PR job-ul `ci` e sărit (skipped), iar implicit un job sărit îi sare și pe cei care
+    # depind de el. Condiția asta lasă build-ul să ruleze când `ci` e sărit, dar NU când a picat.
+    if: ${{ !cancelled() && !failure() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: broker
+            dockerfile: src/broker/Dockerfile
+          - service: warehouse
+            dockerfile: src/warehouse/Dockerfile
+          - service: proxy
+            dockerfile: src/proxy/Dockerfile
+          - service: sender
+            dockerfile: src/sender/Dockerfile
+          - service: receiver
+            dockerfile: src/receivers/Dockerfile
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ghcr.io acceptă doar litere mici în numele imaginii; proprietarul repo-ului poate avea majuscule.
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/pad-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to ghcr.io
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=sha,format=long,prefix=sha-
+            type=ref,event=pr
+
+      # Context = rădăcina repo-ului: toate Dockerfile-urile copiază și src/common/.
+      # Platforma e fixată pe amd64 (instanțele t3 sunt x86). Pe instanțe ARM (t4g) imaginile NU pornesc.
+      - name: Build${{ github.event_name == 'push' && ' and push' || '' }}
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope={0}', matrix.service) || '' }}
+
+  deploy:
+    name: Deploy
+    needs: images
+    # DEPLOY_ENABLED e o variabilă de repo (Settings -> Secrets and variables -> Actions -> Variables).
+    # Până o setăm pe "true" (după ce A dă IP-urile și compose-ul cloud e în repo), lanțul se
+    # oprește după imagini, fără să pice.
+    if: github.event_name == 'push' && vars.DEPLOY_ENABLED == 'true'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      tag: sha-${{ github.sha }}
+    secrets: inherit
+    permissions:
+      contents: read
+      packages: read

@@ -1,0 +1,6 @@
+# Scripturile rulează pe Linux (runner-ul GitHub și instanțele EC2). Cu CRLF, bash pică cu
+# "$'\r': command not found". Forțăm LF indiferent de setarea core.autocrlf de pe Windows.
+*.sh                  text eol=lf
+*.py                  text eol=lf
+.github/**/*.yml      text eol=lf
+docker-compose*.yml   text eol=lf

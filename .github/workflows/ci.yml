@@ -1,0 +1,80 @@
+# CI: build + toate testele. Rulează la fiecare PR către main/dev și la push pe dev.
+# Pe main nu se declanșează singur: images.yml îl cheamă (workflow_call) înainte de imagini,
+# ca testele să nu ruleze de două ori pe același commit.
+#
+# Numele job-ului ("Build & test") e cel care se alege ca "required status check" în ruleset.
+# Dacă îl redenumești, actualizează și ruleset-ul, altfel PR-urile rămân blocate în "Expected".
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [dev]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un PR nou împins anulează rularea veche a aceluiași PR. Restul (push, apel din images.yml)
+# primesc un grup unic (run_id), deci nu se anulează între ele și nu se blochează reciproc.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+  # Plasă de siguranță: dacă un proiect de teste dispare din PAD.sln, testele "trec" pentru că
+  # nu mai rulează. Pipeline-ul pică dacă s-au executat mai puține decât atât.
+  # Crește valoarea când adăugați teste; nu o scădea fără motiv scris în PR.
+  MIN_TESTS: "95"
+
+jobs:
+  test:
+    name: Build & test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.*.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore PAD.sln
+
+      - name: Build (Release)
+        run: dotnet build PAD.sln --no-restore -c Release
+
+      # LogFilePrefix (nu LogFileName): fiecare proiect de teste scrie fișierul lui,
+      # altfel cele 4 proiecte se suprascriu unul pe altul în același director.
+      - name: Test
+        run: >
+          dotnet test PAD.sln --no-build -c Release
+          --logger "trx;LogFilePrefix=results"
+          --results-directory TestResults
+
+      - name: Test summary
+        if: ${{ !cancelled() }}
+        run: python3 .github/scripts/test-summary.py TestResults
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: TestResults/**/*.trx
+          retention-days: 14
+          if-no-files-found: warn

@@ -184,7 +184,11 @@ Global
 		{B9022BD0-C82B-4F12-B0DA-E75FCB805800}.Release|x64.ActiveCfg = Release|Any CPU
 		{B9022BD0-C82B-4F12-B0DA-E75FCB805800}.Release|x64.Build.0 = Release|Any CPU
 		{B9022BD0-C82B-4F12-B0DA-E75FCB805800}.Release|x86.ActiveCfg = Release|Any CPU
-		{B9022BD0-C82B-4F12-B0DA-E75FCB805800}.Release|x86.Build.0 = Release|Any CP
+<<<<<<< HEAD
+		{B9022BD0-C82B-4F12-B0DA-E75FCB805800}.Release|x86.Build.0 = Release|Any CPU
+=======
+		{B9022BD0-C82B-4F12-B0DA-E75FCB805800}.Release|x86.Build.0 = Release|Any CPU
+>>>>>>> origin/main
 		{C7AD4DFD-5D7D-4AF4-B949-B498AA301490}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{C7AD4DFD-5D7D-4AF4-B949-B498AA301490}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{C7AD4DFD-5D7D-4AF4-B949-B498AA301490}.Debug|x64.ActiveCfg = Debug|Any CPU

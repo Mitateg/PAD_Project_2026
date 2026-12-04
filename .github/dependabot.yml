@@ -1,0 +1,9 @@
+# Ține la zi versiunile acțiunilor din workflow-uri (actions/checkout@v4 etc.).
+# Fiecare actualizare vine ca PR, deci trece prin același CI și review ca orice altă schimbare.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3

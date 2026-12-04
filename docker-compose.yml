@@ -162,13 +162,19 @@ services:
       warehouse-3:
         condition: service_started
 
-  # Serviciul "bridge" (varianta B din docs/planning: sender -> broker -> bridge -> proxy -> warehouse)
-  # a fost scos din compose: receiver-ul nu accepta argumentul --bridge, pentru ca implementarea
-  # a fost revertita in 467b3f5. Cu el pornit, containerul cadea la fiecare pornire si, din cauza
-  # lui "restart: unless-stopped", se repornea in bucla.
-  #
-  # Varianta A (clientul face PUT direct prin proxy) acopera deja complet enuntul laboratorului.
-  # Cand --bridge exista in receiver, serviciul se adauga inapoi.
+bridge:
+  build:
+    context: .
+    dockerfile: src/receivers/Dockerfile
+  image: pad-receiver
+  restart: unless-stopped
+  depends_on:
+    - broker1
+    - broker2
+    - proxy
+  command: ["--brokers", "broker1:4242,broker2:4243", "--name", "bridge", "--subscribe", "EmployeeChange", "--bridge", "--proxy-url", "http://proxy:8080"]
+  volumes:
+    - ./logs:/app/logs
 
 volumes:
   cassandra-data:

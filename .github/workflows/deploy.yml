@@ -51,7 +51,7 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Tag-ul ajunge în comenzi de shell pe server. Îl citim din env (nu prin ${{ }} în script),
       # iar aici acceptăm doar caracterele permise de Docker într-un tag.

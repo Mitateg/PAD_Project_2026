@@ -162,19 +162,19 @@ services:
       warehouse-3:
         condition: service_started
 
-bridge:
-  build:
-    context: .
-    dockerfile: src/receivers/Dockerfile
-  image: pad-receiver
-  restart: unless-stopped
-  depends_on:
-    - broker1
-    - broker2
-    - proxy
-  command: ["--brokers", "broker1:4242,broker2:4243", "--name", "bridge", "--subscribe", "EmployeeChange", "--bridge", "--proxy-url", "http://proxy:8080"]
-  volumes:
-    - ./logs:/app/logs
+  bridge:
+    build:
+      context: .
+      dockerfile: src/receivers/Dockerfile
+    image: pad-receiver
+    restart: unless-stopped
+    depends_on:
+      - broker1
+      - broker2
+      - proxy
+    command: ["--brokers", "broker1:4242,broker2:4243", "--name", "bridge", "--subscribe", "EmployeeChange", "--bridge", "--proxy-url", "http://proxy:8080"]
+    volumes:
+      - ./logs:/app/logs
 
 volumes:
   cassandra-data:

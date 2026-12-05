@@ -1,0 +1,105 @@
+# Compose pentru cloud: un singur fisier, cate un profil pe instanta.
+#   docker compose -f docker-compose.cloud.yml --profile edge up -d   # pe pad-edge
+#   docker compose -f docker-compose.cloud.yml --profile app  up -d   # pe pad-app
+#   docker compose -f docker-compose.cloud.yml --profile data up -d   # pe pad-data
+# ACELASI .env pe toate instantele: compose verifica variabilele obligatorii (:?)
+# pentru tot fisierul, chiar si pentru serviciile care nu ruleaza pe instanta respectiva.
+# Toate adresele vin din .env. Imaginile vin din registru.
+
+services:
+  # ---------- profil: data ----------
+  cassandra:
+    image: cassandra:4.1
+    profiles: ["data"]
+    restart: unless-stopped
+    environment:
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 128M
+    ports:
+      - "9042:9042"
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  # ---------- profil: app ----------
+  warehouse-1: &warehouse
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-warehouse:${PAD_TAG:-latest}
+    profiles: ["app"]
+    restart: unless-stopped
+    environment: &warehouse-env
+      PAD_CASSANDRA_HOST: ${PAD_CASSANDRA_HOST:?seteaza PAD_CASSANDRA_HOST in .env}
+      PAD_WAREHOUSE_NAME: warehouse-1
+    ports:
+      - "5001:5000"
+
+  warehouse-2:
+    <<: *warehouse
+    environment:
+      <<: *warehouse-env
+      PAD_WAREHOUSE_NAME: warehouse-2
+    ports:
+      - "5002:5000"
+
+  warehouse-3:
+    <<: *warehouse
+    environment:
+      <<: *warehouse-env
+      PAD_WAREHOUSE_NAME: warehouse-3
+    ports:
+      - "5003:5000"
+
+  broker1:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-broker:${PAD_TAG:-latest}
+    profiles: ["app"]
+    restart: unless-stopped
+    command: ["--port", "4242", "--name", "broker1", "--wal", "data/broker.wal"]
+    ports:
+      - "4242:4242"
+    volumes:
+      - broker1-data:/app/data
+
+  broker2:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-broker:${PAD_TAG:-latest}
+    profiles: ["app"]
+    restart: unless-stopped
+    command: ["--port", "4243", "--name", "broker2", "--wal", "data/broker.wal"]
+    ports:
+      - "4243:4243"
+    volumes:
+      - broker2-data:/app/data
+
+  # ---------- profil: edge ----------
+  proxy:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-proxy:${PAD_TAG:-latest}
+    profiles: ["edge"]
+    restart: unless-stopped
+    environment:
+      PAD_WAREHOUSE_NODES: ${PAD_WAREHOUSE_NODES:?seteaza PAD_WAREHOUSE_NODES in .env}
+      PAD_REDIS: ${PAD_REDIS:?seteaza PAD_REDIS in .env}
+    ports:
+      - "8080:8080"
+
+  # ---------- profil: interactiv (manual, la demo, pe pad-app) ----------
+  sender:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-sender:${PAD_TAG:-latest}
+    profiles: ["interactiv"]
+    command: ["--brokers", "broker1:4242,broker2:4243"]
+    stdin_open: true
+    tty: true
+
+  receiver:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-receiver:${PAD_TAG:-latest}
+    profiles: ["interactiv"]
+    command: ["--brokers", "broker1:4242,broker2:4243"]
+    stdin_open: true
+    tty: true
+
+volumes:
+  cassandra-data:
+  broker1-data:
+  broker2-data:

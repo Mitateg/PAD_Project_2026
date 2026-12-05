@@ -171,7 +171,7 @@ pică cu un mesaj clar, nu pornește ceva greșit.
 1. **Fiecare serviciu are exact un profil**: `edge` (proxy), `app` (brokere, warehouse-uri,
    bridge-ul dacă intră), `data` (cassandra, redis). Un serviciu fără profil ar porni pe toate
    instanțele. `remote-deploy.sh` verifică asta înainte de orice `pull`.
-2. **Imaginile noastre folosesc `PAD_IMAGE_TAG`**, cu `latest` ca valoare implicită pentru
+2. **Imaginile noastre folosesc `PAD_TAG`**, cu `latest` ca valoare implicită pentru
    pornirea manuală.
 3. **Configurația specifică instanței vine din `.env`**, nu e scrisă în compose.
 
@@ -180,7 +180,7 @@ Exemplu, doar pentru forma așteptată:
 ```yaml
 services:
   warehouse-1:
-    image: ghcr.io/mitateg/pad-warehouse:${PAD_IMAGE_TAG:-latest}
+    image: ghcr.io/mitateg/pad-warehouse:${PAD_TAG:-latest}
     profiles: [app]
     environment:
       PAD_WAREHOUSE_NAME: warehouse-1
@@ -188,7 +188,7 @@ services:
     restart: unless-stopped
 
   proxy:
-    image: ghcr.io/mitateg/pad-proxy:${PAD_IMAGE_TAG:-latest}
+    image: ghcr.io/mitateg/pad-proxy:${PAD_TAG:-latest}
     profiles: [edge]
     ports: ["8080:8080"]
     environment:

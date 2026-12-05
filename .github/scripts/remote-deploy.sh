@@ -40,8 +40,9 @@ previous="$(cat "$state" 2>/dev/null || true)"
 # --wait: așteaptă healthcheck-urile din compose (sau doar "running", dacă un serviciu nu are).
 # Warehouse-ul încearcă Cassandra până la ~150 s înainte să renunțe, de aici marja de 300 s.
 up() {
-  PAD_IMAGE_TAG="$1" "${compose[@]}" --profile "$profile" pull --quiet \
-    && PAD_IMAGE_TAG="$1" "${compose[@]}" --profile "$profile" up -d --remove-orphans --wait --wait-timeout 300
+  # PAD_TAG din mediu are prioritate fata de PAD_TAG=latest din ~/pad/.env, deci ruleaza exact tag-ul cerut.
+  PAD_TAG="$1" "${compose[@]}" --profile "$profile" pull --quiet \
+    && PAD_TAG="$1" "${compose[@]}" --profile "$profile" up -d --remove-orphans --wait --wait-timeout 300
 }
 
 if up "$tag"; then

@@ -111,18 +111,18 @@ public class WarehouseFlowTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
-    // -----------------------------------------------------------------------
-    // GET: coduri de eroare
-    // -----------------------------------------------------------------------
-    [Fact]
-    public async Task Get_Inexistent_Da404()
-    {
-        var response = await _http.GetAsync("/employee/?id=999");
+     // -----------------------------------------------------------------------
+     // GET: coduri de eroare
+     // -----------------------------------------------------------------------
+     [Fact]
+     public async Task Get_Inexistent_Da404()
+     {
+          var response = await _http.GetAsync("/employee/?id=999");
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-    }
+          Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+     }
 
-    [Theory]
+     [Theory]
     [InlineData("/employee/?id=0")]
     [InlineData("/employee/?id=-3")]
     [InlineData("/employee/?id=abc")]

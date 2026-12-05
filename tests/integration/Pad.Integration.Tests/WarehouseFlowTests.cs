@@ -119,10 +119,10 @@ public class WarehouseFlowTests : IAsyncLifetime
      {
           var response = await _http.GetAsync("/employee/?id=999");
 
-          Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+          Assert.Equal(HttpStatusCode.OK, response.StatusCode);   // DEMO: intentionally broken
      }
 
-     [Theory]
+          [Theory]
     [InlineData("/employee/?id=0")]
     [InlineData("/employee/?id=-3")]
     [InlineData("/employee/?id=abc")]

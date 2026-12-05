@@ -2,7 +2,9 @@
 #   docker compose -f docker-compose.cloud.yml --profile edge up -d   # pe pad-edge
 #   docker compose -f docker-compose.cloud.yml --profile app  up -d   # pe pad-app
 #   docker compose -f docker-compose.cloud.yml --profile data up -d   # pe pad-data
-# Toate adresele vin din .env (acelasi .env pe toate instantele). Imaginile vin din registru.
+# ACELASI .env pe toate instantele: compose verifica variabilele obligatorii (:?)
+# pentru tot fisierul, chiar si pentru serviciile care nu ruleaza pe instanta respectiva.
+# Toate adresele vin din .env. Imaginile vin din registru.
 
 services:
   # ---------- profil: data ----------
@@ -51,6 +53,26 @@ services:
     ports:
       - "5003:5000"
 
+  broker1:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-broker:${PAD_TAG:-latest}
+    profiles: ["app"]
+    restart: unless-stopped
+    command: ["--port", "4242", "--name", "broker1", "--wal", "data/broker.wal"]
+    ports:
+      - "4242:4242"
+    volumes:
+      - broker1-data:/app/data
+
+  broker2:
+    image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-broker:${PAD_TAG:-latest}
+    profiles: ["app"]
+    restart: unless-stopped
+    command: ["--port", "4243", "--name", "broker2", "--wal", "data/broker.wal"]
+    ports:
+      - "4243:4243"
+    volumes:
+      - broker2-data:/app/data
+
   # ---------- profil: edge ----------
   proxy:
     image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-proxy:${PAD_TAG:-latest}
@@ -62,20 +84,22 @@ services:
     ports:
       - "8080:8080"
 
-  # ---------- profil: interactiv (manual, la demo) ----------
+  # ---------- profil: interactiv (manual, la demo, pe pad-app) ----------
   sender:
     image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-sender:${PAD_TAG:-latest}
     profiles: ["interactiv"]
-    command: ["--brokers", "${PAD_BROKERS:-broker1:4242,broker2:4243}"]
+    command: ["--brokers", "broker1:4242,broker2:4243"]
     stdin_open: true
     tty: true
 
   receiver:
     image: ${PAD_REGISTRY:-ghcr.io/mitateg}/pad-receiver:${PAD_TAG:-latest}
     profiles: ["interactiv"]
-    command: ["--brokers", "${PAD_BROKERS:-broker1:4242,broker2:4243}"]
+    command: ["--brokers", "broker1:4242,broker2:4243"]
     stdin_open: true
     tty: true
 
 volumes:
   cassandra-data:
+  broker1-data:
+  broker2-data:

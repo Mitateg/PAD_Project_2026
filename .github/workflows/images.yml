@@ -59,7 +59,7 @@ jobs:
             dockerfile: src/receivers/Dockerfile
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # ghcr.io acceptă doar litere mici în numele imaginii; proprietarul repo-ului poate avea majuscule.
       - name: Image name
@@ -78,7 +78,7 @@ jobs:
 
       - name: Tags and labels
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ steps.name.outputs.image }}
           tags: |

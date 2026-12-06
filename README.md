@@ -1,5 +1,10 @@
 # PAD Laborator
 
+[![Pipeline main](https://github.com/Mitateg/PAD_Project_2026/actions/workflows/images.yml/badge.svg?branch=main)](https://github.com/Mitateg/PAD_Project_2026/actions/workflows/images.yml)
+
+> Laboratoarele 1–2: agentul de mesaje (mai jos). Lab 3: [warehouse](#warehouse-lab-3) și [proxy](#proxy-lab-3-etapa-2).
+> Lab 4: [sistemul în cloud (AWS) și CI/CD](#cloud-lab-4).
+
 Un agent de mesaje publish/subscribe în .NET 8, cu trei aplicații de consolă: **sender**, **broker** și **receiver**.
 
 Comunicarea se face prin **gRPC**, cu mesajele descrise în [`src/common/Protos/broker.proto`](src/common/Protos/broker.proto) și serializate cu **protobuf**. (În prima parte a laboratorului totul mergea peste socket-uri TCP scrise de mână, cu mesaje JSON delimitate prin linii; acel nivel a fost înlocuit de RPC-uri, dar comportamentul sistemului a rămas același.)
@@ -336,7 +341,7 @@ Contractul complet este în [`contracts/warehouse-v1.md`](contracts/warehouse-v1
 - **Paginare:** `limit` implicit `10`, maxim `100`. Un `limit` mai mare **nu dă eroare, este redus la 100**. `offset` negativ sau `limit` sub 1 dau `400`.
 - **`PUT` este idempotent:** același `PUT` de două ori dă `201` și apoi `200`, fără eroare și fără dublură. Contează, pentru că proxy-ul reîncearcă pe alt nod când unul cade.
 - **`POST` nu șterge ce nu trimiți:** `{"name":"X"}` schimbă doar numele.
-- **Mesaje în altă ordine:** dacă un `PUT` poartă `updatedAt`, acela este momentul scrierii. O schimbare mai veche nu mai suprascrie una mai nouă, chiar dacă ajunge după ea. În Cassandra asta se face cu `USING TIMESTAMP`, iar bridge-ul trebuie să pună `OccurredAt`-ul mesajului din broker în `updatedAt`.
+- **Mesaje în altă ordine:** dacă un `PUT` poartă `updatedAt`, acela este momentul scrierii. O schimbare mai veche nu mai suprascrie una mai nouă, chiar dacă ajunge după ea. În Cassandra asta se face cu `USING TIMESTAMP`, iar bridge-ul pune `OccurredAt`-ul mesajului din broker în `updatedAt` (vezi [Bridge](#bridge-sender--broker--warehouse)).
 
 ### Variabile de mediu
 
@@ -386,7 +391,32 @@ Kestrel servește fiecare cerere pe un fir din pool (un fir pe cerere). Controll
 - **`201` vs `200` la `PUT`** se decide atomic: tabelul mic `employee_ids` primește `INSERT ... IF NOT EXISTS`, iar rezultatul `[applied]` spune dacă id-ul e nou. Așa, mai multe `PUT`-uri simultane pentru același id nou dau exact un `201`, chiar și pe noduri diferite. (`IF NOT EXISTS` nu se poate pune direct pe `employees`: Cassandra nu acceptă `USING TIMESTAMP` pe instrucțiuni condiționale.)
 - **Schimbarea schemei.** `CREATE TABLE IF NOT EXISTS` nu modifică tabele existente: la o bază Cassandra mai veche se rulează o dată `docker compose down -v` (șterge volumul), ca să se creeze schema nouă.
 - **`X-Correlation-Id`** (de la proxy/client) se scrie în câmpul `corr=` al logului și se returnează în răspuns, după ce e curățat (doar litere, cifre, `.`, `_`, `-`, maximum 64 de caractere).
-- **Bridge-ul nu există încă.** Varianta în care sender-ul publică prin broker, iar un receiver „bridge” duce schimbarea mai departe la warehouse, a fost scoasă din `docker-compose.yml`: receiver-ul nu acceptă argumentul `--bridge`, pentru că implementarea a fost revertită. Calea folosită este cea directă, prin client și proxy, care acoperă complet cerința. Un mesaj `EmployeeChange` trimis acum din sender rămâne în broker și ajunge în dead-letter după `MessageTtl` (5 min), pentru că nu-l consumă nimeni.
+
+### Bridge (sender → broker → warehouse)
+
+Pe lângă calea directă (client → proxy → warehouse), o schimbare de angajat poate veni și prin
+agentul de mesaje: sender-ul publică un mesaj de tip `EmployeeChange`, iar un receiver pornit cu
+`--bridge` îl duce mai departe la warehouse, **prin proxy**, ca orice alt client.
+
+```
+ sender ──EmployeeChange──► broker1/broker2 ──► receiver --bridge ──PUT /employee/──► proxy ──► warehouse
+```
+
+- Payload-ul mesajului este `{"op":"upsert","employee":{...}}`. Bridge-ul trimite `employee` ca `PUT`
+  și pune `OccurredAt`-ul mesajului în `updatedAt`, deci o schimbare care ajunge mai târziu nu o
+  suprascrie pe una mai nouă.
+- **Când confirmă (`ACK`):** la `2xx`, dar și la `4xx` și la payload stricat, pentru că acestea nu
+  se repară prin reîncercare. **Când nu confirmă:** la `5xx` sau când proxy-ul nu răspunde, așa că
+  broker-ul reîncearcă livrarea (și, după `MaxDeliveryAttempts`, mută mesajul în dead-letter).
+- Un mesaj deja aplicat (același `messageId`) e ignorat. Id-ul se notează abia după un `ACK`, ca o
+  reîncercare după `5xx` să treacă din nou prin `PUT`.
+- Adresa proxy-ului: `--proxy-url`, altfel `PAD_PROXY_URL`, altfel `http://localhost:8080`.
+
+```bash
+docker compose up -d --build broker1 broker2 cassandra warehouse-1 warehouse-2 warehouse-3 redis proxy bridge
+docker compose run --rm sender        # trimite un EmployeeChange din meniu
+docker compose logs -f bridge
+```
 
 ## Proxy (Lab 3, etapa 2)
 
@@ -513,6 +543,114 @@ Pornește `--clients` sarcini în paralel, fiecare trimite `--requests` cereri p
 
 Rulările cerute — cache gol, cache cald, și cu un warehouse oprit în timpul rulării — sunt făcute și comentate în [`docs/evidence/lab3-loadtest.md`](docs/evidence/lab3-loadtest.md).
 
+## Cloud (Lab 4)
+
+Sistemul din Lab 3 rulează pe **AWS**, pe trei instanțe EC2 și un Redis gestionat (ElastiCache).
+Nu s-a scris funcționalitate nouă: aceleași imagini Docker, configurate prin variabile de mediu.
+
+### Arhitectura
+
+```
+                      Internet
+                         │  doar :8080
+                         ▼
+ ┌─────────────────────────────────────┐       ┌───────────────────────┐
+ │ pad-edge                            │──────►│ ElastiCache (Redis)   │
+ │   proxy :8080                       │ :6379 │ evidența clienților   │
+ └──────────────────┬──────────────────┘       └───────────────────────┘
+                    │ :5001-5003 (rețea privată)
+                    ▼
+ ┌─────────────────────────────────────┐
+ │ pad-app                             │
+ │   warehouse-1/2/3  :5001-5003       │
+ │   broker1 :4242, broker2 :4243      │
+ └──────────────────┬──────────────────┘
+                    │ :9042 (rețea privată)
+                    ▼
+ ┌─────────────────────────────────────┐
+ │ pad-data                            │
+ │   cassandra :9042, volum persistent │
+ └─────────────────────────────────────┘
+
+ GitHub Actions ──push imagini──► ghcr.io ◄──docker pull── pad-app, pad-edge
+       └──────────SSH (prin pad-edge)──────────► deploy
+```
+
+| Instanță | Profil compose | Servicii |
+|---|---|---|
+| `pad-edge` | `edge` | `proxy` — singurul port public |
+| `pad-app` | `app` | `warehouse-1/2/3`, `broker1`, `broker2` |
+| `pad-data` | `data` | `cassandra` |
+| ElastiCache | — | Redis pentru `/proxy/clients` ([ADR-006](docs/decisions/adr-006-elasticache.md)) |
+
+Toate serviciile sunt în [`docker-compose.cloud.yml`](docker-compose.cloud.yml), fiecare cu profilul
+instanței pe care rulează. Imaginile nu se construiesc pe instanțe: vin gata făcute din
+`ghcr.io/mitateg/pad-*`, publicate de pipeline.
+
+### Porturi (security groups)
+
+| Instanță | Port | Acces permis de la |
+|---|---|---|
+| `pad-edge` | `8080` | oricine (clienții) |
+| `pad-edge` | `22` | oricine, doar cu cheie (runner-ele GitHub nu au IP-uri fixe) |
+| `pad-app` | `22`, `5001-5003` | doar `pad-edge` |
+| `pad-app` | `4242-4243` | doar de unde rulează sender-ii și receiver-ii |
+| `pad-data` | `9042` | doar `pad-app` |
+
+### Configurare
+
+Adresele diferă de la o rulare la alta, deci nu stau în repo. Pe fiecare instanță există
+`~/pad/.env`, **același** pe toate, pornit din [`.env.example`](.env.example):
+
+| Variabilă | Exemplu | Folosită de |
+|---|---|---|
+| `PAD_REGISTRY` | `ghcr.io/mitateg` | toate imaginile |
+| `PAD_TAG` | `latest` | toate imaginile; deploy-ul automat îl înlocuiește cu `sha-<commit>` |
+| `PAD_CASSANDRA_HOST` | IP-ul privat al `pad-data` | warehouse |
+| `PAD_WAREHOUSE_NODES` | `http://<IP privat pad-app>:5001,...:5002,...:5003` | proxy |
+| `PAD_REDIS` | endpoint-ul ElastiCache, `host:6379` (cu `,ssl=true` dacă e criptat) | proxy |
+
+### Pornire manuală
+
+```bash
+# pe fiecare instanță, în ~/pad, cu profilul ei
+docker compose -f docker-compose.cloud.yml --profile data up -d   # pad-data, primul
+docker compose -f docker-compose.cloud.yml --profile app  up -d   # pad-app
+docker compose -f docker-compose.cloud.yml --profile edge up -d   # pad-edge, ultimul
+```
+
+### Deploy automat (CI/CD)
+
+| Când | Ce rulează |
+|---|---|
+| PR către `dev` sau `main` | build în `Release` și toate testele ([`ci.yml`](.github/workflows/ci.yml)); pe `main` și build-ul celor 5 imagini |
+| merge în `main` | teste → build + push imagini în `ghcr.io` (tag `latest` și `sha-<commit>`) → deploy pe `pad-app` și `pad-edge` → verificare din internet ([`images.yml`](.github/workflows/images.yml), [`deploy.yml`](.github/workflows/deploy.yml)) |
+| manual | *Actions → Deploy → Run workflow* cu un tag; așa se face și rollback-ul |
+
+Un pas care pică le oprește pe cele de după, deci în cloud nu ajunge cod netestat. Pe `main` nu se
+poate face merge fără CI verde și un review. `pad-data` nu e atins de deploy: acolo rulează doar
+imaginea publică a Cassandrei. Configurarea completă (secrete, chei, ruleset): [`docs/lab4/cicd.md`](docs/lab4/cicd.md).
+
+### Verificare
+
+```bash
+curl -s http://<IP-public-pad-edge>:8080/health
+curl -i -H "Accept: application/json" "http://<IP-public-pad-edge>:8080/employee/?id=1"   # de 2 ori: MISS, apoi HIT
+curl -s http://<IP-public-pad-edge>:8080/proxy/stats      # distribuția pe cele 3 noduri
+curl -s http://<IP-public-pad-edge>:8080/proxy/clients    # clienții, din ElastiCache
+dotnet run --project tools/loadtest -- --url http://<IP-public-pad-edge>:8080 --clients 20 --requests 10
+```
+
+### Limitări în cloud
+
+- **Bridge-ul nu rulează încă în cloud.** Funcționează local (vezi [Bridge](#bridge-sender--broker--warehouse)),
+  dar nu are serviciu în `docker-compose.cloud.yml`.
+- **Cassandra are un singur nod** (`replication_factor: 1`): dacă `pad-data` cade, warehouse-urile
+  nu mai pot citi sau scrie date până revine, iar `/health` al lor răspunde `503`. E o alegere de
+  cost, nu de arhitectură.
+- **Brokerele nu își împart starea**, la fel ca local: un mesaj ajunge doar la receiverii
+  conectați la broker-ul care l-a primit.
+
 ## Teste
 
 Rulezi tot cu o singură comandă:
@@ -520,6 +658,8 @@ Rulezi tot cu o singură comandă:
 ```bash
 dotnet test
 ```
+
+Aceleași teste rulează automat, în `Release`, pe fiecare PR (vezi [Deploy automat](#deploy-automat-cicd)); un test picat blochează merge-ul în `main`.
 
 Sunt patru proiecte de test:
 
@@ -566,6 +706,7 @@ Motivele din spatele alegerilor tehnice sunt în [`docs/decisions/`](docs/decisi
 | [002](docs/decisions/adr-002-grpc-si-protobuf.md) | gRPC peste HTTP/2, contract protobuf | acceptat |
 | [003](docs/decisions/adr-003-load-balancing.md) | Failover pe client, cu listă ordonată de brokere | acceptat |
 | [004](docs/decisions/adr-004-proxy-si-caching.md) | Proxy scris de mână, cu cache pe răspunsurile `GET` | acceptat |
+| [006](docs/decisions/adr-006-elasticache.md) | Redis gestionat (ElastiCache) în loc de container Redis | acceptat |
 
 ADR-001 descrie Partea 1 și se păstrează ca înregistrare istorică: arată de ce s-a ales atunci socketul brut. Nu se rescrie când codul se schimbă.
 

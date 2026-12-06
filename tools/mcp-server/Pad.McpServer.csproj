@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- Server MCP (sarcina bonus, Lab 4): un asistent AI (Claude Desktop) foloseste sistemul prin el.
+	     Program de consola nou, separat de restul. Vorbeste DOAR cu proxy-ul (gateway-ul), prin HTTP,
+	     iar cu Claude Desktop prin stdio. Nu referentiaza niciun alt proiect din solutie. -->
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<RootNamespace>Pad.McpServer</RootNamespace>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="ModelContextProtocol" Version="2.4.1" />
+		<PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
+	</ItemGroup>
+
+</Project>

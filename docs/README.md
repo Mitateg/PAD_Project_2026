@@ -21,6 +21,7 @@ tuturor componentelor, nu doar intelegerea lui.
 | [002](decisions/adr-002-grpc-si-protobuf.md) | gRPC peste HTTP/2, contract protobuf | acceptat |
 | [003](decisions/adr-003-load-balancing.md) | Failover pe client, cu lista ordonata de brokere | acceptat |
 | [004](decisions/adr-004-proxy-si-caching.md) | Proxy scris de mana, cu cache pe raspunsurile `GET` | acceptat |
+| [005](decisions/adr-005-aws-ec2-containere.md) | AWS cu trei instante EC2 si containere, nu un serviciu gestionat | acceptat |
 | [006](decisions/adr-006-elasticache.md) | Redis gestionat (ElastiCache) in loc de container Redis | acceptat |
 
 Un ADR inlocuit **se pastreaza asa cum a fost scris**. El explica de ce am ales atunci ce am ales,
@@ -38,6 +39,7 @@ pentru care exista.
 | Document | Despre |
 |---|---|
 | [lab3-loadtest.md](evidence/lab3-loadtest.md) | Load test prin proxy: cache gol, cache cald, si un warehouse oprit in timpul rularii |
+| [lab4-cloud-loadtest.md](evidence/lab4-cloud-loadtest.md) | Aceleasi trei scenarii, dar din internet catre AWS: latenta reala, Cassandra partajata, ElastiCache |
 
 ## Planificare
 
@@ -48,6 +50,17 @@ Impartirea muncii pe Lab 3, cate un fisier pentru fiecare membru:
 | [01-sender-client-A.md](planning/01-sender-client-A.md) | A | contract, client HTTP, load test, integrare |
 | [02-broker-warehouse-B.md](planning/02-broker-warehouse-B.md) | B | warehouse, Cassandra, reparatii broker |
 | [03-receiver-proxy-C.md](planning/03-receiver-proxy-C.md) | C | proxy, Redis, bridge receiver |
+
+Lab 4 (desfasurarea in Cloud) sta in [`lab4/`](lab4/), impreuna cu documentatia a ce s-a construit:
+
+| Fisier | Cine | Despre |
+|---|---|---|
+| [00-plan-general.md](lab4/00-plan-general.md) | toti | ce cere lucrarea, cum se face nota, arhitectura tinta, riscuri |
+| [01-infra-aws-A.md](lab4/01-infra-aws-A.md) | A | planul de infrastructura: cont, retea, instante, costuri |
+| [02-cicd-B.md](lab4/02-cicd-B.md) | B | planul de CI/CD |
+| [03-deploy-cloud-C.md](lab4/03-deploy-cloud-C.md) | C | planul de compose pentru cloud si ElastiCache |
+| [04-runbook-aws-A.md](lab4/04-runbook-aws-A.md) | A | **runbook pas cu pas**: de la security groups pana la deploy automat |
+| [cicd.md](lab4/cicd.md) | B | ce s-a construit efectiv in pipeline si ce trebuie setat o singura data |
 
 ## Unde mai e documentatie
 

@@ -89,7 +89,7 @@ jobs:
       # Context = rădăcina repo-ului: toate Dockerfile-urile copiază și src/common/.
       # Platforma e fixată pe amd64 (instanțele t3 sunt x86). Pe instanțe ARM (t4g) imaginile NU pornesc.
       - name: Build${{ github.event_name == 'push' && ' and push' || '' }}
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.dockerfile }}
